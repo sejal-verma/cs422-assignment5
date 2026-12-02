@@ -38,12 +38,15 @@ def main():
 
     if rank == 0:
         os.makedirs("results", exist_ok=True)
-        path = "results/allgather_swing.csv"
-        new = not os.path.exists(path)
-        with open(path, "a") as f:
-            if new:
-                f.write("algorithm,world_size,bytes_per_rank,seconds\n")
-            f.write("\n".join(rows) + "\n")
+        for algo in ALGOS:
+            path = f"results/allgather_{algo}.csv"
+            new = not os.path.exists(path)
+            with open(path, "a") as f:
+                if new:
+                    f.write("algorithm,world_size,bytes_per_rank,seconds\n")
+                for row in rows:
+                    if row.startswith(algo + ","):
+                        f.write(row + "\n")
 
     dist.destroy_process_group()
 
