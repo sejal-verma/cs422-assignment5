@@ -1,20 +1,32 @@
 import os
 import time
+import argparse
 import torch
 import torch.distributed as dist
 from algorithms.swing_allgather import swing_allgather
+from algorithms.ring_allgather import ring_allgather
 
-ALGOS = {"swing": swing_allgather}   # add the other parts here once created
+ALGOS = {"swing": swing_allgather,
+         "ring": ring_allgather}   # add the other parts here once created
 SIZES = [2**k for k in range(10, 25)]  # 1KB .. 16MB per rank
 WARMUP = 3
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--algo", choices=list(ALGOS.keys()), default=None)
+    args = parser.parse_args()
+
+    selected_algos = (
+        {args.algo: ALGOS[args.algo]}
+        if args.algo
+        else ALGOS
+    )
     dist.init_process_group(backend="gloo")
     rank, p = dist.get_rank(), dist.get_world_size()
     rows = []
 
-    for name, fn in ALGOS.items():
+    for name, fn in selected_algos.items():
         for nbytes in SIZES:
             n = nbytes // 4  # float32 elements
             local = torch.full((n,), float(rank))
@@ -38,7 +50,7 @@ def main():
 
     if rank == 0:
         os.makedirs("results", exist_ok=True)
-        for algo in ALGOS:
+        for algo in selected_algos:
             path = f"results/allgather_{algo}.csv"
             new = not os.path.exists(path)
             with open(path, "a") as f:
