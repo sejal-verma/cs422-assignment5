@@ -3,8 +3,9 @@ import time
 import torch
 import torch.distributed as dist
 from algorithms.binary_tree_broadcast import binary_tree_broadcast
+from algorithms.binomial_tree_broadcast import binomial_tree_broadcast
 
-ALGOS = {"binary_tree": binary_tree_broadcast}
+ALGOS = {"binary_tree": binary_tree_broadcast, "binomial_tree": binomial_tree_broadcast}
 SIZES = [2**k for k in range(10, 25)]  # 1KB .. 16MB per rank
 WARMUP = 3
 
