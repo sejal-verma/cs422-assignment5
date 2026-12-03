@@ -1,7 +1,5 @@
 # Pseudocode for recursive doubling:
-# RecursiveDoublingAllGather(local_data):
-#     Get current rank
-#     Get total number of ranks
+# RecursiveDoublingAllGather(local_data, rank, p):
 #     Verify number of ranks is a power of two
 #     gathered_data = local_data
 #
@@ -10,8 +8,8 @@
 #     While 2^step < number of ranks:
 #         Calculate communication partner using XOR
 #         Allocate a receive buffer
-#         Send gathered_data to partner
-#         Receive partner's gathered_data
+#         Initiate receive from partner
+#         Initiate send of gathered_data to partner
 #         Wait for both operations to complete
 #         Combine local and received data in the correct rank order
 #         Increment step
@@ -22,12 +20,11 @@ import torch
 import torch.distributed as dist
 
 
-def recursive_doubling_allgather(local_data):
-    rank = dist.get_rank()
-    world_size = dist.get_world_size()
+def recursive_doubling_allgather(local_data, rank, p):
+    world_size = p
 
     # Recursive doubling requires a power-of-two number of ranks
-    if (world_size & (world_size - 1)) != 0:
+    if world_size <= 0 or (world_size & (world_size - 1)) != 0:
         raise ValueError(
             "Number of ranks must be a power of two"
         )
@@ -46,9 +43,18 @@ def recursive_doubling_allgather(local_data):
         # Allocate space for the incoming data
         recv_buffer = torch.empty_like(gathered_data)
 
-        # Initiate non-blocking receive and send operations
-        recv_request = dist.irecv(recv_buffer, src=partner)
-        send_request = dist.isend(gathered_data, dst=partner)
+        # Initiate non-blocking receive  and send operations
+        recv_request = dist.irecv(
+            recv_buffer,
+            src=partner,
+            tag=mask
+        )
+
+        send_request = dist.isend(
+            gathered_data,
+            dst=partner,
+            tag=mask
+        )
 
         # Wait for both communication operations to complete
         recv_request.wait()

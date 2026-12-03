@@ -1,100 +1,42 @@
-
-import argparse
-import time
-
 import torch
 import torch.distributed as dist
 
-from algorithms.recursive_doubling import recursive_doubling_allgather
 
+def recursive_doubling_allgather(local_data, rank, p):
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--message-size",
-        type=int,
-        default=1024,
-        help="Message size per rank in bytes"
-    )
-    args = parser.parse_args()
+    # Recursive doubling requires a power-of-two number of ranks
+    if p <= 0 or (p & (p - 1)) != 0:
+        raise ValueError("Number of ranks must be a power of two")
 
-    # Float32 uses 4 bytes per element
-    if args.message_size <= 0 or args.message_size % 4 != 0:
-        raise ValueError(
-            "Message size must be a positive multiple of 4 bytes"
-        )
+    # Initially, each rank only contains its own data
+    gathered_data = local_data.clone()
 
-    # Initialize the Gloo distributed process group
-    dist.init_process_group(backend="gloo")
+    # Mask determines the communication partner in each round
+    mask = 1
 
-    rank = dist.get_rank()
-    world_size = dist.get_world_size()
+    while mask < p:
 
-    # Limit CPU threads per process
-    torch.set_num_threads(1)
+        # Find the communication partner using bitwise XOR
+        partner = rank ^ mask
 
-    try:
-        num_elements = args.message_size // 4
+        # Allocate space for the incoming data
+        recv_buffer = torch.empty_like(gathered_data)
 
-        # Each rank starts with a tensor containing its rank number
-        local_data = torch.full(
-            (num_elements,),
-            rank,
-            dtype=torch.float32
-        )
+        # Initiate non-blocking receive and send operations
+        recv_request = dist.irecv(recv_buffer, src=partner)
+        send_request = dist.isend(gathered_data, dst=partner)
 
-        # Synchronize all ranks before starting the timer
-        dist.barrier()
+        # Wait for both communication operations to complete
+        recv_request.wait()
+        send_request.wait()
 
-        start_time = time.perf_counter()
+        # Combine the data in ascending rank order
+        if rank < partner:
+            gathered_data = torch.cat((gathered_data, recv_buffer))
+        else:
+            gathered_data = torch.cat((recv_buffer, gathered_data))
 
-        # Execute recursive doubling
-        gathered_data = recursive_doubling_allgather(local_data)
+        # Double the mask to determine the next partner
+        mask *= 2
 
-        end_time = time.perf_counter()
-
-        elapsed_time = end_time - start_time
-
-        # Find the maximum completion time across all ranks
-        completion_time = torch.tensor(
-            [elapsed_time],
-            dtype=torch.float64
-        )
-
-        dist.all_reduce(
-            completion_time,
-            op=dist.ReduceOp.MAX
-        )
-
-        # Verify that the gathered data is correct
-        expected_data = torch.arange(
-            world_size,
-            dtype=torch.float32
-        ).repeat_interleave(num_elements)
-
-        assert torch.equal(gathered_data, expected_data), (
-            f"Incorrect AllGather result on rank {rank}"
-        )
-
-        print(
-            f"Rank {rank}: Correctness test PASSED",
-            flush=True
-        )
-
-        dist.barrier()
-
-        # Print experiment results once
-        if rank == 0:
-            print("\nRecursive Doubling AllGather Results")
-            print(f"Number of ranks: {world_size}")
-            print(f"Message size: {args.message_size} bytes")
-            print(f"Communication rounds: {world_size.bit_length() - 1}")
-            print(f"Final tensor size: {gathered_data.numel()} elements")
-            print(f"Completion time: {completion_time.item() * 1000:.4f} ms")
-
-    finally:
-        dist.destroy_process_group()
-
-
-if __name__ == "__main__":
-    main()
+    return gathered_data

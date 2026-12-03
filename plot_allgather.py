@@ -5,6 +5,11 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 df = pd.concat(pd.read_csv(f) for f in glob.glob("results/allgather_*.csv"))
+# Average repeated measurements for identical configurations
+df = df.groupby(
+    ["algorithm", "world_size", "bytes_per_rank"],
+    as_index=False
+)["seconds"].mean()
 
 # Plot 1: time vs message size, fixed number of ranks
 p_fixed = df["world_size"].max()
